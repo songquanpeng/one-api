@@ -19,9 +19,8 @@ import (
 )
 
 const (
-	dataPrefix       = "data: "
-	done             = "[DONE]"
-	dataPrefixLength = len(dataPrefix)
+	dataPrefix = "data:"
+	done       = "[DONE]"
 )
 
 func StreamHandler(c *gin.Context, resp *http.Response, relayMode int) (*model.ErrorWithStatusCode, string, *model.Usage) {
@@ -34,32 +33,36 @@ func StreamHandler(c *gin.Context, resp *http.Response, relayMode int) (*model.E
 
 	doneRendered := false
 	for scanner.Scan() {
-		data := scanner.Text()
-		if len(data) < dataPrefixLength { // ignore blank line or wrong format
+		line := scanner.Text()
+		payload, ok := strings.CutPrefix(line, dataPrefix)
+		if !ok {
 			continue
 		}
-		if data[:dataPrefixLength] != dataPrefix && data[:dataPrefixLength] != done {
-			continue
+		if value, hasSpace := strings.CutPrefix(payload, " "); hasSpace {
+			payload = value
+		} else {
+			// The renderer expects a space after the colon on a full data line.
+			line = dataPrefix + " " + payload
 		}
-		if strings.HasPrefix(data[dataPrefixLength:], done) {
-			render.StringData(c, data)
+		if strings.HasPrefix(payload, done) {
+			render.StringData(c, line)
 			doneRendered = true
 			continue
 		}
 		switch relayMode {
 		case relaymode.ChatCompletions:
 			var streamResponse ChatCompletionsStreamResponse
-			err := json.Unmarshal([]byte(data[dataPrefixLength:]), &streamResponse)
+			err := json.Unmarshal([]byte(payload), &streamResponse)
 			if err != nil {
 				logger.SysError("error unmarshalling stream response: " + err.Error())
-				render.StringData(c, data) // if error happened, pass the data to client
+				render.StringData(c, line) // if error happened, pass the data to client
 				continue                   // just ignore the error
 			}
 			if len(streamResponse.Choices) == 0 && streamResponse.Usage == nil {
 				// but for empty choice and no usage, we should not pass it to client, this is for azure
 				continue // just ignore empty choice
 			}
-			render.StringData(c, data)
+			render.StringData(c, line)
 			for _, choice := range streamResponse.Choices {
 				responseText += conv.AsString(choice.Delta.Content)
 			}
@@ -67,9 +70,9 @@ func StreamHandler(c *gin.Context, resp *http.Response, relayMode int) (*model.E
 				usage = streamResponse.Usage
 			}
 		case relaymode.Completions:
-			render.StringData(c, data)
+			render.StringData(c, line)
 			var streamResponse CompletionsStreamResponse
-			err := json.Unmarshal([]byte(data[dataPrefixLength:]), &streamResponse)
+			err := json.Unmarshal([]byte(payload), &streamResponse)
 			if err != nil {
 				logger.SysError("error unmarshalling stream response: " + err.Error())
 				continue
