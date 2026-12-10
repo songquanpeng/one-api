@@ -7,6 +7,8 @@ import (
 	"sync"
 
 	"github.com/songquanpeng/one-api/common/logger"
+	"github.com/songquanpeng/one-api/relay/channeltype"
+	"github.com/songquanpeng/one-api/relay/model"
 )
 
 const (
@@ -683,6 +685,30 @@ func UpdateModelRatioByJSONString(jsonStr string) error {
 	return json.Unmarshal([]byte(jsonStr), &ModelRatio)
 }
 
+// MiniMax M4's published prices in USD per million tokens.
+const (
+	minimaxM4Input       = 0.80
+	minimaxM4Output      = 3.10
+	minimaxM4CachedInput = 0.05
+)
+
+func isMinimaxM4(name string, channel int) bool {
+	return name == "MiniMax-M4" && channel == channeltype.Minimax
+}
+
+// BillablePromptTokens weights reported cache hits for quota calculation.
+// The original token counts remain available to usage logging.
+func BillablePromptTokens(name string, channel int, usage *model.Usage) float64 {
+	if !isMinimaxM4(name, channel) || usage.PromptTokensDetails == nil {
+		return float64(usage.PromptTokens)
+	}
+	cached := usage.PromptTokensDetails.CachedTokens
+	if cached < 0 || cached > usage.PromptTokens {
+		return float64(usage.PromptTokens)
+	}
+	return float64(usage.PromptTokens-cached) + float64(cached)*(minimaxM4CachedInput/minimaxM4Input)
+}
+
 func GetModelRatio(name string, channelType int) float64 {
 	modelRatioLock.RLock()
 	defer modelRatioLock.RUnlock()
@@ -704,6 +730,9 @@ func GetModelRatio(name string, channelType int) float64 {
 	}
 	if ratio, ok := DefaultModelRatio[name]; ok {
 		return ratio
+	}
+	if isMinimaxM4(name, channelType) {
+		return minimaxM4Input * MILLI_USD
 	}
 	logger.SysError("model ratio not found: " + name)
 	return 30
@@ -738,6 +767,9 @@ func GetCompletionRatio(name string, channelType int) float64 {
 	}
 	if ratio, ok := DefaultCompletionRatio[name]; ok {
 		return ratio
+	}
+	if isMinimaxM4(name, channelType) {
+		return minimaxM4Output / minimaxM4Input
 	}
 	if strings.HasPrefix(name, "gpt-3.5") {
 		if name == "gpt-3.5-turbo" || strings.HasSuffix(name, "0125") {
