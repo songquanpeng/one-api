@@ -129,7 +129,7 @@ func ListAllModels(c *gin.Context) {
 	})
 }
 
-func ListModels(c *gin.Context) {
+func availableModelSet(c *gin.Context) map[string]bool {
 	ctx := c.Request.Context()
 	var availableModels []string
 	if c.GetString(ctxkey.AvailableModels) != "" {
@@ -143,6 +143,22 @@ func ListModels(c *gin.Context) {
 	for _, availableModel := range availableModels {
 		modelSet[availableModel] = true
 	}
+	return modelSet
+}
+
+func customModel(modelName string) OpenAIModels {
+	return OpenAIModels{
+		Id:      modelName,
+		Object:  "model",
+		Created: 1626777600,
+		OwnedBy: "custom",
+		Root:    modelName,
+		Parent:  nil,
+	}
+}
+
+func ListModels(c *gin.Context) {
+	modelSet := availableModelSet(c)
 	availableOpenAIModels := make([]OpenAIModels, 0)
 	for _, model := range models {
 		if _, ok := modelSet[model.Id]; ok {
@@ -152,14 +168,7 @@ func ListModels(c *gin.Context) {
 	}
 	for modelName, ok := range modelSet {
 		if ok {
-			availableOpenAIModels = append(availableOpenAIModels, OpenAIModels{
-				Id:      modelName,
-				Object:  "model",
-				Created: 1626777600,
-				OwnedBy: "custom",
-				Root:    modelName,
-				Parent:  nil,
-			})
+			availableOpenAIModels = append(availableOpenAIModels, customModel(modelName))
 		}
 	}
 	c.JSON(200, gin.H{
@@ -172,6 +181,8 @@ func RetrieveModel(c *gin.Context) {
 	modelId := c.Param("model")
 	if model, ok := modelsMap[modelId]; ok {
 		c.JSON(200, model)
+	} else if availableModelSet(c)[modelId] {
+		c.JSON(200, customModel(modelId))
 	} else {
 		Error := relaymodel.Error{
 			Message: fmt.Sprintf("The model '%s' does not exist", modelId),
